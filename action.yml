@@ -1,0 +1,73 @@
+name: Learn mirror
+description: >
+  Bring a mirror repository up to date with Microsoft Learn and commit what
+  changed. Run it after checking out the mirror repository with write access.
+
+inputs:
+  full:
+    description: Refetch every page, ignoring saved ETags.
+    required: false
+    default: 'false'
+  max-minutes:
+    description: >
+      Stop starting requests after this long. A throttled run then ends on time
+      rather than timing out, and the next run picks up where it stopped.
+    required: false
+    default: '20'
+  config:
+    description: Path to the mirror's config file.
+    required: false
+    default: learn-mirror.config.json
+  node-version:
+    description: Node version to set up.
+    required: false
+    default: '22'
+
+outputs:
+  content_changed:
+    description: Whether any mirrored page was added, changed or removed.
+    value: ${{ steps.mirror.outputs.content_changed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node
+      uses: actions/setup-node@v5
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Mirror Learn pages
+      id: mirror
+      shell: bash
+      env:
+        FULL: ${{ inputs.full }}
+        MAX_MINUTES: ${{ inputs.max-minutes }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        args=(--config="$CONFIG" --message-file="$RUNNER_TEMP/commit-message.txt" --max-minutes="$MAX_MINUTES")
+        [ "$FULL" = "true" ] && args+=(--full)
+        node "$GITHUB_ACTION_PATH/learn-mirror.js" "${args[@]}"
+
+    - name: Commit changes
+      shell: bash
+      env:
+        CONTENT_CHANGED: ${{ steps.mirror.outputs.content_changed }}
+      run: |
+        if [ -z "$(git status --porcelain)" ]; then
+          echo "Nothing changed on Learn."
+          exit 0
+        fi
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add -A
+        if [ "$CONTENT_CHANGED" = "true" ]; then
+          git commit -q -F "$RUNNER_TEMP/commit-message.txt"
+        else
+          # A page was republished without its content changing, or the
+          # rotation moved on: only the state file changed.
+          git commit -q -m "Refresh Learn mirror state"
+        fi
+        # A run from a desktop may have pushed meanwhile; the two touch the same
+        # state file only when they checked the same pages.
+        git pull --rebase -q || { echo "::error::could not rebase onto a concurrent mirror push"; exit 1; }
+        git push

@@ -1,0 +1,19 @@
+{
+  "name": "learn-mirror",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Rebuild a documentation repository from Microsoft Learn, so its history can be kept in git.",
+  "license": "MIT",
+  "author": "Merill Fernando",
+  "main": "learn-mirror.js",
+  "bin": {
+    "learn-mirror": "learn-mirror.js",
+    "learn-mirror-sync": "sync.js"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
