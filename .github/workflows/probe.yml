@@ -6,8 +6,16 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          curl -sS -L -H 'User-Agent: learn-mirror/1.0 (+https://github.com/merill/learn-mirror)' https://learn.microsoft.com/en-us/entra/agent-id/agent-blueprint -o a.html
-          grep -o -E '<meta [^>]*>' a.html
-          curl -sS -L -H 'User-Agent: learn-mirror/1.0 (+https://github.com/merill/learn-mirror)' https://learn.microsoft.com/en-us/intune/whats-new/ -o b.html
-          grep -o -E '<meta [^>]*>' b.html | grep -E 'ms\.collection|author|manager|monikers|ms\.reviewer'
+      - uses: actions/checkout@v4
+        with: { path: tool }
+      - uses: actions/checkout@v4
+        with: { repository: merill/entra-docs-mirror, path: mirror }
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - working-directory: mirror
+        run: |
+          node ../tool/learn-mirror.js --config=learn-mirror.config.json --limit=40 --max-minutes=5 --message-file=/tmp/msg.txt || true
+          cat /tmp/msg.txt || true
+          git status --short | head -30
+          git diff -- docs/agent-id/agent-blueprint.md | head -80
+          git diff --stat | tail -3
