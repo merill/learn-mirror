@@ -7,8 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          for u in https://learn.microsoft.com/en-us/entra/agent-id/agent-blueprint https://learn.microsoft.com/en-us/entra/ https://learn.microsoft.com/en-us/intune/intune-service/fundamentals/whats-new; do
+          for u in https://learn.microsoft.com/en-us/entra/agent-id/agent-blueprint https://learn.microsoft.com/en-us/entra/ https://learn.microsoft.com/en-us/intune/whats-new/; do
             echo "=================== $u"
-            curl -sS -D - -H 'Accept: text/markdown' -H 'User-Agent: learn-mirror/1.0 (+https://github.com/merill/learn-mirror)' "$u" -o body.md | grep -i -E '^(HTTP|content-type|etag|location)'
-            head -c 3000 body.md | cat -A | head -60
+            curl -sS -L -D - -H 'User-Agent: learn-mirror/1.0 (+https://github.com/merill/learn-mirror)' "$u" -o body.html | grep -i -E '^(HTTP|content-type|etag|location)'
+            grep -o -i -E '<meta [^>]*name="(source_path|original_content_git_url|gitcommit|git_commit_id|updated_at|ms\.[a-z_]+|document_id|platform_id|github_feedback_content_git_url)"[^>]*>' body.html
           done
+          echo "=========== md ?accept variants"
+          curl -sS -H 'Accept: text/markdown' -H 'User-Agent: learn-mirror/1.0' "https://learn.microsoft.com/en-us/intune/whats-new/" | head -12
