@@ -7,6 +7,8 @@ const {
   frontMatterValue,
   splitFrontMatter,
   stripFrontMatterKeys,
+  parseHtmlMeta,
+  mergeFrontMatter,
   mirrorPathFor,
   runOrder,
   serializeState,
@@ -161,4 +163,72 @@ test('the rotation cursor is saved ahead of the pages', () => {
   const state = JSON.parse(serializeState({ cursor: 'https://t/b', pages: { 'https://t/a': { path: 'a.md' } } }));
   assert.equal(state.cursor, 'https://t/b');
   assert.equal(state.pages['https://t/a'].path, 'a.md');
+});
+
+// What Learn serves since December 2026: the Markdown keeps only a few keys,
+// and the rest of the metadata is in the HTML page's meta tags.
+const NEW_MARKDOWN = `---
+title: Example page | Microsoft Learn
+description: An example.
+canonicalUrl: https://learn.test/en-us/product/area/page
+updated_at: 2026-12-08T08:34:00.0000000Z
+platformId: 43e4dd1f
+---
+
+# Example page
+
+Body text.
+`;
+
+const HTML = `<!DOCTYPE html><html><head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width" />
+<meta name="description" content="An example." />
+<meta name="twitter:card" content="summary" />
+<meta property="og:title" content="Example page" />
+<meta name="platform_id" content="43e4dd1f" />
+<meta name="author" content="someone" />
+<meta name="ms.date" content="2026-11-06T00:00:00Z" />
+<meta name="ms.collection" content="M365-identity" />
+<meta name="ms.collection" content="tier1" />
+<meta name="updated_at" content="2026-12-08T08:34:00Z" />
+<meta name="original_content_git_url" content="https://github.com/Owner/product-docs-pr/blob/live/product/area/page.md" />
+<meta name="git_commit_id" content="e29b8b3d" />
+<meta name="feedback_help_link_type" content="" />
+<meta name="ms.custom" content="Tom &amp; Jerry: #1" />
+<meta name="source_path" content="product/area/page.md" />
+<meta name="markdown_url" content="https://learn.test/en-us/product/area/page?accept=text/markdown" />
+<meta name="cmProducts" content="https://example/1" data-source="generated" />
+</head><body><meta name="source_path" content="wrong.md" /></body></html>`;
+
+test('HTML meta tags are read from the head, chrome skipped, repeats collected', () => {
+  const meta = parseHtmlMeta(HTML);
+  assert.deepEqual([...meta.keys()], ['author', 'ms.date', 'ms.collection', 'updated_at', 'original_content_git_url',
+    'git_commit_id', 'feedback_help_link_type', 'ms.custom', 'source_path']);
+  assert.deepEqual(meta.get('ms.collection'), ['M365-identity', 'tier1']);
+  assert.deepEqual(meta.get('source_path'), ['product/area/page.md']);
+  assert.deepEqual(meta.get('ms.custom'), ['Tom & Jerry: #1']);
+});
+
+test('missing front matter keys come from the HTML and the Markdown wins where both have one', () => {
+  const merged = mergeFrontMatter(NEW_MARKDOWN, parseHtmlMeta(HTML));
+  const { frontMatter, body } = splitFrontMatter(merged);
+  assert.equal(frontMatterValue(frontMatter, 'source_path'), 'product/area/page.md');
+  assert.equal(frontMatterValue(frontMatter, 'original_content_git_url'), 'https://github.com/Owner/product-docs-pr/blob/live/product/area/page.md');
+  assert.equal(frontMatterValue(frontMatter, 'updated_at'), '2026-12-08T08:34:00.0000000Z');
+  assert.equal(frontMatterValue(frontMatter, 'ms.date'), '2026-11-06T00:00:00Z');
+  assert.equal(frontMatterValue(frontMatter, 'ms.custom'), 'Tom & Jerry: #1');
+  assert.match(frontMatter, /^ms\.collection:\n- M365-identity\n- tier1$/m);
+  assert.match(frontMatter, /^feedback_help_link_type: ''$/m);
+  assert.doesNotMatch(frontMatter, /viewport|twitter|og:|cmProducts|markdown_url|platform_id/);
+  assert.equal(body, '\n# Example page\n\nBody text.\n');
+  // The volatile keys still come out, so a republish is not a diff.
+  const stripped = stripFrontMatterKeys(merged, ['updated_at', 'git_commit_id', 'gitcommit', 'word_count']);
+  assert.doesNotMatch(stripped, /updated_at|git_commit_id/);
+  assert.match(stripped, /^source_path: product\/area\/page\.md$/m);
+});
+
+test('Markdown without front matter still gets the HTML metadata', () => {
+  const merged = mergeFrontMatter('# Title\n', new Map([['source_path', ['a/b.md']]]));
+  assert.equal(merged, '---\nsource_path: a/b.md\n---\n# Title\n');
 });
