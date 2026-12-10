@@ -89,6 +89,8 @@ function decodeXml(value) {
   return value
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
     .replace(/&amp;/g, '&');
 }
 
@@ -139,6 +141,56 @@ function frontMatterValue(frontMatter, key) {
   if (!match) return null;
   const value = match[1].trim().replace(/^(['"])(.*)\1$/, '$2');
   return value === '' ? null : value;
+}
+
+// Page chrome and search metadata in Learn's <head> that is not part of the
+// page's own front matter, or that the Markdown already carries.
+const HTML_META_SKIP = new Set([
+  'viewport', 'color-scheme', 'description', 'title', 'platform_id', 'scope',
+  'markdown_url', 'previous_tlsh_hash', 'item_type', 'cmProducts', 'spProducts'
+]);
+
+// The page's metadata from the <meta name=…> tags of its HTML, in page order,
+// a name that repeats collecting every value.
+//
+// Learn's Markdown used to carry this metadata (source_path, ms.date,
+// original_content_git_url and the rest) in its front matter. Since December
+// 2026 the Markdown front matter only has title, description, canonicalUrl,
+// updated_at and platformId; the HTML page still has the rest.
+function parseHtmlMeta(html) {
+  const head = html.split(/<\/head>/i)[0];
+  const meta = new Map();
+  for (const [tag] of head.matchAll(/<meta\s[^>]*>/gi)) {
+    const name = /\sname="([^"]*)"/i.exec(tag)?.[1];
+    const content = /\scontent="([^"]*)"/i.exec(tag)?.[1];
+    if (!name || content === undefined || name.includes(':') || HTML_META_SKIP.has(name)) continue;
+    if (!meta.has(name)) meta.set(name, []);
+    meta.get(name).push(decodeXml(content).trim());
+  }
+  return meta;
+}
+
+function yamlScalar(value) {
+  if (value === '') return "''";
+  return /^[\s'"&*!|>%@`#\[\]{},?-]|:\s|\s#|\s$|[\r\n]/.test(value) ? JSON.stringify(value) : value;
+}
+
+// Adds to a page's front matter the keys it lacks, taken from the HTML meta
+// tags. Keys the Markdown already has keep the Markdown's value.
+function mergeFrontMatter(text, meta) {
+  const { frontMatter, body } = splitFrontMatter(text);
+  const lines = frontMatter ? frontMatter.split(/\r?\n/) : [];
+  const present = new Set(lines.map(line => /^([^\s:#-][^:]*):/.exec(line)?.[1]).filter(Boolean));
+  for (const [name, values] of meta) {
+    if (present.has(name)) continue;
+    if (values.length === 1) {
+      lines.push(`${name}: ${yamlScalar(values[0])}`);
+    } else {
+      lines.push(`${name}:`);
+      for (const value of values) lines.push(`- ${yamlScalar(value)}`);
+    }
+  }
+  return `---\n${lines.join('\n')}\n---\n${frontMatter ? body : text}`;
 }
 
 // Removes top-level keys, and any indented or list lines beneath them.
@@ -306,7 +358,23 @@ async function fetchPage(url, previous, root, config, full) {
     return { url, kind: 'error', error: `HTTP ${response.status} ${type}` };
   }
 
-  const text = await response.text();
+  let text = await response.text();
+  if (!frontMatterValue(splitFrontMatter(text).frontMatter, 'source_path')) {
+    // Learn no longer puts the page's metadata in the Markdown, so read it
+    // from the HTML page. Only pages that changed get here: the rest are 304s.
+    let html;
+    try {
+      const htmlResponse = await fetchWithRetry(url, { Accept: 'text/html', 'User-Agent': config.userAgent }, config);
+      if (!htmlResponse.ok) {
+        await htmlResponse.body?.cancel();
+        return { url, kind: 'error', error: `HTML metadata: HTTP ${htmlResponse.status}` };
+      }
+      html = await htmlResponse.text();
+    } catch (error) {
+      return { url, kind: 'error', error: `HTML metadata: ${error.message}` };
+    }
+    text = mergeFrontMatter(text, parseHtmlMeta(html));
+  }
   const { frontMatter } = splitFrontMatter(text);
   const sourcePath = frontMatterValue(frontMatter, 'source_path');
   const entry = {
@@ -316,7 +384,7 @@ async function fetchPage(url, previous, root, config, full) {
     gitCommitId: frontMatterValue(frontMatter, 'git_commit_id') || undefined,
     redirectedTo: response.url !== url ? response.url : undefined
   };
-  if (!sourcePath) return { url, kind: 'error', error: 'no source_path in front matter' };
+  if (!sourcePath) return { url, kind: 'error', error: 'no source_path in front matter or HTML meta tags' };
   const sourceRepo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(frontMatterValue(frontMatter, 'original_content_git_url') || '')?.[1];
   const fromSourceRepo = config.sourceRepos.length === 0 ||
     config.sourceRepos.some(repo => repo.toLowerCase() === sourceRepo?.toLowerCase());
@@ -552,6 +620,8 @@ module.exports = {
   splitFrontMatter,
   frontMatterValue,
   stripFrontMatterKeys,
+  parseHtmlMeta,
+  mergeFrontMatter,
   mirrorPathFor,
   runOrder,
   serializeState,
