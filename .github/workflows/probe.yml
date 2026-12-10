@@ -1,0 +1,14 @@
+name: Probe Learn front matter
+on:
+  push:
+    branches: [claude/probe-learn-frontmatter]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          for u in https://learn.microsoft.com/en-us/entra/agent-id/agent-blueprint https://learn.microsoft.com/en-us/entra/ https://learn.microsoft.com/en-us/intune/intune-service/fundamentals/whats-new; do
+            echo "=================== $u"
+            curl -sS -D - -H 'Accept: text/markdown' -H 'User-Agent: learn-mirror/1.0 (+https://github.com/merill/learn-mirror)' "$u" -o body.md | grep -i -E '^(HTTP|content-type|etag|location)'
+            head -c 3000 body.md | cat -A | head -60
+          done
